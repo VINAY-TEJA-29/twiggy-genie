@@ -86,5 +86,7 @@ export async function createTables() {
       qty INTEGER NOT NULL,
       PRIMARY KEY (order_id, dish_id)
     );
+        ALTER TABLE orders ALTER COLUMN placed_at TYPE TIMESTAMPTZ;
+    ALTER TABLE orders ADD COLUMN IF NOT EXISTS cancelled_at TIMESTAMPTZ;
   `);
 }
