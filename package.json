@@ -1,0 +1,26 @@
+{
+  "name": "twiggy-genie",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "dev": "node --watch src/server.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/VINAY-TEJA-29/twiggy-genie.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "bugs": {
+    "url": "https://github.com/VINAY-TEJA-29/twiggy-genie/issues"
+  },
+  "homepage": "https://github.com/VINAY-TEJA-29/twiggy-genie#readme",
+  "dependencies": {
+    "dotenv": "^18.0.10",
+    "express": "^5.3.0"
+  }
+}
