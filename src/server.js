@@ -2,6 +2,7 @@ import "dotenv/config";
 import express from "express";
 import { createTables } from "./db.js";
 import { authRouter } from "./auth.js";
+import { restaurantsRouter } from "./restaurants.js";
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -13,8 +14,8 @@ app.get("/health", (req, res) => {
 });
 
 app.use("/api/auth", authRouter);
+app.use("/api/restaurants", restaurantsRouter);
 
-// Create tables before the server starts accepting requests
 await createTables();
 
 app.listen(PORT, () => {

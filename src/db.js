@@ -1,13 +1,11 @@
 import "dotenv/config";
 import pg from "pg";
 
-// One connection pool shared by the whole app
 export const pool = new pg.Pool({
   connectionString: process.env.DATABASE_URL,
   ssl: { rejectUnauthorized: false },
 });
 
-// Creates the tables if they don't exist yet (safe to run every time)
 export async function createTables() {
   await pool.query(`
     CREATE TABLE IF NOT EXISTS users (
@@ -25,6 +23,33 @@ export async function createTables() {
       token_hash TEXT PRIMARY KEY,
       user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       created_at TIMESTAMP NOT NULL DEFAULT NOW()
+    );
+
+    CREATE TABLE IF NOT EXISTS restaurants (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      city TEXT NOT NULL,
+      cuisine TEXT NOT NULL,
+      description TEXT,
+      lat DOUBLE PRECISION NOT NULL,
+      lng DOUBLE PRECISION NOT NULL,
+      rating NUMERIC(2,1),
+      open_hours TEXT,
+      is_open BOOLEAN NOT NULL DEFAULT true,
+      price_band INTEGER
+    );
+
+    CREATE TABLE IF NOT EXISTS dishes (
+      id TEXT PRIMARY KEY,
+      restaurant_id TEXT NOT NULL REFERENCES restaurants(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      veg_type TEXT NOT NULL,
+      jain_friendly BOOLEAN NOT NULL DEFAULT false,
+      spice_level INTEGER,
+      allergens TEXT[] NOT NULL DEFAULT '{}',
+      price INTEGER NOT NULL,
+      prep_minutes INTEGER NOT NULL,
+      rating NUMERIC(2,1)
     );
   `);
 }
