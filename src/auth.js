@@ -92,3 +92,27 @@ authRouter.get("/me", requireAuth, async (req, res) => {
   );
   res.json(result.rows[0]);
 });
+// PATCH /api/auth/profile  { "diet": "jain", "allergens": ["gluten"], "budget": 500 }
+authRouter.patch("/profile", requireAuth, async (req, res) => {
+  const { diet, allergens, budget } = req.body ?? {};
+  const allowedDiets = ["veg", "jain", "eggetarian", "nonveg"];
+
+  if (diet !== undefined && !allowedDiets.includes(diet)) {
+    return res.status(400).json({ error: "diet must be veg, jain, eggetarian or nonveg" });
+  }
+
+  const cleanAllergens = Array.isArray(allergens)
+    ? allergens.map((a) => String(a).toLowerCase())
+    : null;
+
+  const result = await pool.query(
+    `UPDATE users
+     SET diet = COALESCE($1, diet),
+         allergens = COALESCE($2, allergens),
+         budget = COALESCE($3, budget)
+     WHERE id = $4
+     RETURNING id, email, name, diet, allergens, budget`,
+    [diet ?? null, cleanAllergens, budget ?? null, req.userId]
+  );
+  res.json(result.rows[0]);
+});

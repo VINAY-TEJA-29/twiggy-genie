@@ -51,5 +51,40 @@ export async function createTables() {
       prep_minutes INTEGER NOT NULL,
       rating NUMERIC(2,1)
     );
+
+    CREATE TABLE IF NOT EXISTS cart_items (
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      dish_id TEXT NOT NULL,
+      qty INTEGER NOT NULL CHECK (qty BETWEEN 1 AND 10),
+      PRIMARY KEY (user_id, dish_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS confirmations (
+      id TEXT PRIMARY KEY,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      restaurant_id TEXT NOT NULL,
+      cart_hash TEXT NOT NULL,
+      total INTEGER NOT NULL,
+      expires_at TIMESTAMP NOT NULL,
+      used_at TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS orders (
+      id TEXT PRIMARY KEY,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      restaurant_id TEXT NOT NULL,
+      total INTEGER NOT NULL,
+      status TEXT NOT NULL,
+      placed_at TIMESTAMP NOT NULL DEFAULT NOW()
+    );
+
+    CREATE TABLE IF NOT EXISTS order_items (
+      order_id TEXT NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+      dish_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      price INTEGER NOT NULL,
+      qty INTEGER NOT NULL,
+      PRIMARY KEY (order_id, dish_id)
+    );
   `);
 }
