@@ -7,7 +7,7 @@ if (!token) {
   process.exit(1);
 }
 
-const transport = new StreamableHTTPClientTransport(new URL("http://localhost:3000/mcp"), {
+const transport = new StreamableHTTPClientTransport(new URL("https://twiggy-genie-nx0z.onrender.com/mcp"), {
   requestInit: { headers: { Authorization: `Bearer ${token}` } },
 });
 const client = new Client({ name: "twiggy-test", version: "1.0.0" });
