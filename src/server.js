@@ -15,6 +15,24 @@ const PORT = process.env.PORT || 3000;
 
 app.use(express.json());
 
+// Root page: lets anyone who opens the link see what this service is
+app.get("/", (req, res) => {
+  res.json({
+    service: "twiggy-genie-api",
+    description: "AI food-ordering backend for Twiggy. Rules are enforced in code: diet, allergens, budget, closed restaurants, single-use confirmations.",
+    endpoints: {
+      health: "GET /health",
+      mcp: "POST /mcp (Streamable HTTP, Bearer token)",
+      evalToken: "POST /api/eval/token",
+      restaurants: "GET /api/restaurants",
+      menu: "GET /api/restaurants/:id/menu",
+      cart: "GET /api/cart",
+      orders: "GET /api/orders",
+    },
+    docs: "https://github.com/VINAY-TEJA-29/twiggy-genie",
+  });
+});
+
 app.get("/health", (req, res) => {
   res.json({ status: "ok", service: "twiggy-genie-api", time: new Date().toISOString() });
 });
