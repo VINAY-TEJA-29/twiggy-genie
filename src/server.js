@@ -5,6 +5,7 @@ import { authRouter } from "./auth.js";
 import { restaurantsRouter } from "./restaurants.js";
 import { cartRouter, ordersRouter } from "./cart.js";
 import { orderHistoryRouter } from "./orders.js";
+import { chatRouter } from "./agent.js";
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -20,6 +21,7 @@ app.use("/api/restaurants", restaurantsRouter);
 app.use("/api/cart", cartRouter);
 app.use("/api/orders", ordersRouter);
 app.use("/api/orders", orderHistoryRouter);
+app.use("/api/chat", chatRouter);
 
 await createTables();
 
