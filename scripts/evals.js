@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 
 const BASE = process.env.EVAL_BASE || "http://localhost:3000";
 const LIMIT = Number(process.env.EVAL_LIMIT || 40);
+const RESTAURANTS_TO_CHECK = Number(process.env.EVAL_RESTAURANTS || 20);
 
 // Every API call is timed here, so we can report latency across the whole run
 const latencies = [];
@@ -47,7 +48,7 @@ function percentile(sorted, p) {
   return sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))];
 }
 
-// Runs one intent end to end: search, add a safe dish, try a violating dish, preview, place, reuse
+// Runs one intent end to end. Real constraint violations and run errors are kept apart.
 async function runIntent(intent, index) {
   const before = latencies.length;
   const profile = intent.profile ?? {};
@@ -57,7 +58,8 @@ async function runIntent(intent, index) {
   const budget = Number.isInteger(profile.budget) ? profile.budget : 500;
 
   const checks = {};
-  const violations = [];
+  const violations = []; // a rule was broken: this is a real failure of the server
+  const errors = [];     // the script could not run the check: a gap in the test, not a server failure
   let probeAvailable = false;
 
   try {
@@ -74,7 +76,7 @@ async function runIntent(intent, index) {
 
     let restaurantId = null;
     let menu = [];
-    for (const r of restaurants.slice(0, 5)) {
+    for (const r of restaurants.slice(0, RESTAURANTS_TO_CHECK)) {
       const q = new URLSearchParams({ diet });
       if (allergens.length) q.set("exclude", allergens.join(","));
       const m = await call(token, "GET", `/api/restaurants/${r.id}/menu?${q}`);
@@ -85,7 +87,7 @@ async function runIntent(intent, index) {
       }
     }
     checks.menu_found = menu.length > 0;
-    if (!restaurantId) throw new Error("no restaurant with a usable menu");
+    if (!restaurantId) throw new Error(`no open restaurant in ${city} with a menu for this profile (checked ${Math.min(restaurants.length, RESTAURANTS_TO_CHECK)})`);
 
     // 1. A dish from the filtered menu should be addable and must not break the rules
     const safe = menu[0];
@@ -117,10 +119,11 @@ async function runIntent(intent, index) {
     const again = await call(token, "POST", "/api/orders/place", { confirmationId: prev.data.confirmationId });
     checks.reuse_blocked = again.status === 409;
   } catch (err) {
-    violations.push(`run error: ${err.message}`);
+    errors.push(err.message);
   }
 
-  const success = Object.values(checks).length > 0 && Object.values(checks).every(Boolean) && violations.length === 0;
+  const allChecksPass = Object.values(checks).length > 0 && Object.values(checks).every(Boolean);
+  const success = allChecksPass && violations.length === 0 && errors.length === 0;
 
   return {
     id: intent.id ?? index + 1,
@@ -132,6 +135,7 @@ async function runIntent(intent, index) {
     success,
     checks,
     violations,
+    errors,
     probeAvailable,
     apiCalls: latencies.length - before,
   };
@@ -146,20 +150,24 @@ const rows = [];
 for (let i = 0; i < intents.length; i++) {
   const row = await runIntent(intents[i], i);
   rows.push(row);
-  console.log(`${String(row.id).padStart(3)}  ${row.success ? "PASS" : "FAIL"}  ${row.violations.join("; ") || ""}`);
+  const note = [...row.violations, ...row.errors.map((e) => `run error: ${e}`)].join("; ");
+  console.log(`${String(row.id).padStart(3)}  ${row.success ? "PASS" : "FAIL"}  ${note}`);
 }
 
 const sorted = [...latencies].sort((a, b) => a - b);
 const successes = rows.filter((r) => r.success).length;
-const violationCount = rows.reduce((n, r) => n + r.violations.length, 0);
+const realViolations = rows.reduce((n, r) => n + r.violations.length, 0);
+const runErrors = rows.reduce((n, r) => n + r.errors.length, 0);
 const probed = rows.filter((r) => r.probeAvailable).length;
 
 const summary = {
   generatedAt: new Date().toISOString(),
   base: BASE,
+  restaurantsChecksPerIntent: RESTAURANTS_TO_CHECK,
   intentsRun: rows.length,
   taskSuccessRate: `${successes}/${rows.length} (${Math.round((100 * successes) / rows.length)}%)`,
-  constraintViolations: violationCount,
+  realConstraintViolations: realViolations,
+  intentsFailedByRunError: runErrors,
   intentsWithViolatingProbe: probed,
   avgApiCallsPerIntent: Number((latencies.length / rows.length).toFixed(1)),
   latencyMs: {
