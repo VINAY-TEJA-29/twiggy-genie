@@ -4,7 +4,8 @@ import { requireAuth } from "./auth.js";
 export const chatRouter = express.Router();
 chatRouter.use(requireAuth);
 
-const MODEL = "openai/gpt-oss-20b";
+const MODEL = "gemini-2.5-flash";
+const GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
 const BASE = `http://localhost:${process.env.PORT || 3000}/api`;
 const MAX_STEPS = 4;
 
@@ -168,10 +169,10 @@ async function runTool(name, args, ctx) {
 }
 
 async function askModel(messages) {
-  const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+  const res = await fetch(GEMINI_URL, {
     method: "POST",
     headers: {
-      Authorization: `Bearer ${process.env.GROQ_API_KEY}`,
+      Authorization: `Bearer ${process.env.GEMINI_API_KEY}`,
       "Content-Type": "application/json",
     },
     body: JSON.stringify({ model: MODEL, messages, tools, tool_choice: "auto", temperature: 0.2 }),
@@ -181,11 +182,21 @@ async function askModel(messages) {
   return data.choices[0].message;
 }
 
+// Keeps the system prompt plus recent turns. Always starts the kept part at a user message,
+// so a tool result is never separated from the assistant message that asked for it.
+function trimHistory(messages) {
+  if (messages.length <= 13) return messages;
+  let tail = messages.slice(-12);
+  const firstUser = tail.findIndex((m) => m.role === "user");
+  tail = firstUser === -1 ? [] : tail.slice(firstUser);
+  return [messages[0], ...tail];
+}
+
 // POST /api/chat  { "message": "veg dosa in Bengaluru under 300" }
 chatRouter.post("/", async (req, res) => {
   const message = String(req.body?.message ?? "").trim().slice(0, 500);
   if (!message) return res.status(400).json({ error: "message is required" });
-  if (!process.env.GROQ_API_KEY) return res.status(500).json({ error: "GROQ_API_KEY is missing in .env" });
+  if (!process.env.GEMINI_API_KEY) return res.status(500).json({ error: "GEMINI_API_KEY is missing in .env" });
 
   const token = req.headers.authorization.slice(7);
   const me = await callApi(token, "GET", "/auth/me");
@@ -200,9 +211,6 @@ chatRouter.post("/", async (req, res) => {
   const session = sessions.get(req.userId);
 
   const userSaidYes = /^(yes|y|yep|confirm|ok place it|place it|haan|ha)\b/i.test(message);
-
-  // Remember where this turn starts, so a failed turn can be undone
-  const startLen = session.messages.length;
 
   // A "yes" with a live preview places the order directly in code, without calling the AI.
   if (userSaidYes && session.pendingPreview) {
@@ -219,6 +227,8 @@ chatRouter.post("/", async (req, res) => {
     });
   }
 
+  // Remember where this turn starts, so a failed turn can be undone
+  const startLen = session.messages.length;
   session.messages.push({ role: "user", content: message });
 
   const trace = [];
@@ -266,10 +276,7 @@ chatRouter.post("/", async (req, res) => {
     return res.status(502).json({ error: "The AI service failed. Try again." });
   }
 
-  // Keep the system prompt plus the last 12 messages
-  if (session.messages.length > 13) {
-    session.messages = [session.messages[0], ...session.messages.slice(-12)];
-  }
+  session.messages = trimHistory(session.messages);
 
   res.json({ reply: reply || "Sorry, I could not finish that. Please try again.", trace });
 });
