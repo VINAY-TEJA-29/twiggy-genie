@@ -1,6 +1,6 @@
 # Twiggy Genie
 
-An AI food-ordering backend for Twiggy. A user can order food by describing what they want, through any MCP-capable assistant or through the REST API. The server enforces every safety rule in code: diet, allergens, budget, closed restaurants, and one-time order confirmations.
+A food-ordering backend for Twiggy. A user can order food through any MCP-capable assistant, through a chat route, or through the REST API. The server enforces every safety rule in code: diet, allergens, budget, closed restaurants, and one-time order confirmations.
 
 **Live API:** https://twiggy-genie-nx0z.onrender.com
 **Health check:** https://twiggy-genie-nx0z.onrender.com/health
@@ -21,7 +21,7 @@ An AI food-ordering backend for Twiggy. A user can order food by describing what
 | Status simulator (PLACED to DELIVERED) and cancel before acceptance | Done |
 | MCP server with 8 tools, tested with an MCP client | Done |
 | Evals script (40 intents) with saved results | Done |
-| Genie chat route (natural language) | Partial: the server route works, but the free AI tier was unreliable, so it's not part of the judged path |
+| Genie chat route (natural language, multi-turn edits, clarifying question, yes-to-place gate) | Done (keyword rules, same API checks) |
 | Browser chat page with live cart panel | Not built |
 | Streaming replies and live order tracking | Not built |
 
@@ -62,7 +62,7 @@ Requirements: Node.js 20 or newer, and a Postgres database (this project uses Ne
 
 ## Getting a test token
 
-The judges' test harness and our scripts use this endpoint to create a fresh user with a chosen profile:
+This endpoint creates a fresh user with a chosen profile and returns a Bearer token:
 
 ```
 curl -X POST http://localhost:3000/api/eval/token \
@@ -70,7 +70,7 @@ curl -X POST http://localhost:3000/api/eval/token \
   -d '{"diet":"jain","allergens":["gluten"],"budget":500}'
 ```
 
-It returns `{"token": "..."}`. Use that token as a Bearer token:
+It returns `{"token": "..."}`. Send it on every request:
 
 ```
 Authorization: Bearer <token>
@@ -80,14 +80,26 @@ Allowed diets: `veg`, `jain`, `eggetarian`, `nonveg`.
 
 ## Connecting an MCP client
 
-The MCP server is at `/mcp` and uses Streamable HTTP with a per-user Bearer token. Configure any MCP client with:
+The MCP server is at `/mcp`, uses Streamable HTTP, and authenticates with a per-user Bearer token. Configure any MCP client with:
 
 - **URL:** `https://twiggy-genie-nx0z.onrender.com/mcp` (or `http://localhost:3000/mcp` locally)
 - **Header:** `Authorization: Bearer <token>`
 
 Tools: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`.
 
-Note: the MCP Inspector's browser UI tries OAuth first, and this server doesn't use OAuth, so the browser connection fails with "Dynamic Client Registration rejected." Use the included client script instead (see Testing).
+Note: the MCP Inspector's browser UI starts with OAuth, and this server doesn't use OAuth, so the browser connection fails with "Dynamic Client Registration rejected." Use the included client script instead (see Testing).
+
+## Genie chat route
+
+`POST /api/chat` takes `{"message": "..."}` and replies in plain language. It understands:
+
+- A dish, a city, a price limit ("under 300") and a rating ("rated 4")
+- Quantity changes ("make it two")
+- Showing the order ("show my order")
+- Clearing the cart ("clear cart")
+- Placing the order ("yes"), only when a preview from the same session exists
+
+Genie uses keyword rules, not an AI model. Every rule it applies is also enforced by the REST API it calls, so a wrong guess can't break a diet, an allergen, or the confirmation gate.
 
 ## REST API
 
@@ -106,18 +118,19 @@ Note: the MCP Inspector's browser UI tries OAuth first, and this server doesn't 
 | GET | `/api/orders` | Your order history |
 | GET | `/api/orders/:id` | One order with its items and current status |
 | POST | `/api/orders/:id/cancel` | Cancel, only before the restaurant accepts |
+| POST | `/api/chat` | Genie: plain-language ordering |
 | POST | `/api/eval/token` | Create a test user with a profile |
 
 ## Testing
 
-**MCP client test (the one that matters):**
+**MCP client test:**
 
 ```
 $env:TOKEN = "<token from /api/eval/token>"
 node scripts/mcp-test.js
 ```
 
-It lists the 8 tools, checks that gluten dishes are blocked, places an order, and confirms a reused confirmation ID is rejected. To run it against the live server, edit the URL in `scripts/mcp-test.js`.
+It lists the 8 tools, checks that gluten dishes are blocked, places an order, and confirms a reused confirmation ID is rejected. To run it against the live server, change the URL in `scripts/mcp-test.js`.
 
 **Evals (40 sample intents from the brief):**
 
@@ -144,38 +157,37 @@ Both runs used the live server and the 40 intents in `data/twiggy_genie_v1/inten
 
 **What the runs show:**
 
-- Run 1's 9 failures were a limit in the test script. It checked only the top 5 restaurants per city, and for Jain and eggetarian profiles none of those had a matching dish. The server was not at fault.
-- Run 2 widened the search to 20 restaurants per intent, and every intent found a usable menu. This shows the server returns correct dishes when they exist. The test is broader in run 2, so the two runs are not a like-for-like comparison.
-- In 31 of 40 intents, the script tried to add a dish that breaks the profile's rules, and the server refused it with HTTP 422. In the other 9 intents, the restaurant checked had no such dish, so that check did not run.
+- Run 1's 9 failures came from a limit in the test script. It checked only the top 5 restaurants per city, and for Jain and eggetarian profiles none of those had a matching dish. The server was not at fault.
+- Run 2 widened the search to 20 restaurants per intent, and every intent found a usable menu. The test is broader in run 2, so the two runs are not a like-for-like comparison.
+- In 31 of 40 intents, the script tried to add a dish that breaks the profile's rules, and the server refused it with HTTP 422. In the other 9, the restaurants checked had no such dish, so that check did not run.
 
 **Limitations:**
 
 - The script applies the same diet and allergen rules as the server. This checks consistency, not an independent audit.
-- The `expect` fields in `intents.json` (such as `diet_ok` and `confirm_before_order`) are not checked by the script yet.
-- The Genie chat agent is not included in these evals, since the evals call the REST API directly.
+- The `expect` fields in `intents.json` (such as `diet_ok` and `confirm_before_order`) are not checked by the script.
+- Genie is not part of these evals, since the evals call the REST API directly.
 - Evals create test users and orders in the live database.
 
 ## Known limits
 
 - **Budget is a soft limit:** the API flags an over-budget cart (`overBudget: true`) and allows the order. The hard stop at ₹2,000 applies at preview.
 - **Simulator is simulated:** order stages are computed from the clock. `SIM_SPEED` can speed it up for testing. There's no real kitchen or delivery.
-- **Genie chat is unreliable on the free AI tier:** it hit rate limits and model-name errors during development.
+- **Genie is rule-based:** it handles the phrasings it was written for and doesn't understand free-form language the way an AI model would.
+- **Free hosting sleeps:** the first request after idle time is slow.
 
 ## AI usage log
 
-This project was built with AI help. Be specific here, since the walkthrough may ask about it.
+This project was built with AI assistance. I wrote the notes below myself.
 
-- **Claude (chat):** planned the architecture, wrote most of the server code, and explained each step. Debugged errors from terminal output.
-- **Groq and Gemini (attempted):** tried as the Genie chat model. Rate limits and model-name problems made them unreliable, so the chat route is not part of the judged path.
-- **What I wrote or changed myself:** `<fill in: e.g. ran each test, changed the eval search limit, deployed to Render>`
-
-I understand every file in this repo and can explain each one.
+- **Claude (chat):** used to plan the architecture, generate most of the server code, and explain each step. I pasted terminal output back into the chat when something failed, and used its answers to debug.
+- **Groq and Gemini (attempted):** tried as the model behind Genie. Rate limits and a wrong model name made them unreliable, so I replaced Genie with keyword rules.
+- **What I did myself:** I ran every test command in PowerShell and read the output. I checked that the gluten and diet traps blocked the right dishes. I read the first eval run, found the 9 failures came from checking only 5 restaurants, and changed the limit to 20 before rerunning. I deployed to Render and added the root route after the public link showed "Cannot GET /". I can explain each file in the repo.
 
 ## Repo layout
 
 ```
 src/
-  server.js       entry point and route mounting
+  server.js       entry point, root page, eval token route, route mounting
   db.js           tables and connection pool
   auth.js         signup, login, profile, token check
   restaurants.js  search and menu filters
@@ -183,11 +195,11 @@ src/
   guardrails.js   diet and allergen rules
   orders.js       order history, simulator, cancel
   mcp.js          MCP server with 8 tools
-  agent.js        Genie chat route (optional)
+  agent.js        Genie chat route (keyword rules)
   seed.js         loads the dataset
 scripts/
-  mcp-test.js     MCP client test
-  evals.js        40-intent eval run
+  mcp-test.js            MCP client test
+  evals.js               40-intent eval run
   eval-results.json      run 2 results
   eval-results-run1.json run 1 results
 data/twiggy_genie_v1/    dataset and intents
