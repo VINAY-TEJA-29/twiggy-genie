@@ -18,6 +18,45 @@ const STOP_WORDS = new Set([
   "swap", "replace", "change", "instead", "option", "one",
 ]);
 
+// Hinglish and Hindi words mapped to the English words the rules already understand.
+// Phrase rules run first, so "ke andar" and "ki jagah" are handled before single words.
+const HINGLISH_PHRASES = [
+  [/(\d+)\s*(se kam|se neeche|ke andar|tak)\b/g, "under $1"],
+  [/^(.+?)\s+ko\s+(.+?)\s+se\s+(badlo|badal do|badal)$/, "swap $1 for $2"],
+  [/^(.+?)\s+ki jagah\s+(.+)$/, "swap $1 for $2"],
+  [/\bkam\s+(teekha|mirchi|spice|spicy)\b/g, "less spicy"],
+  [/\bteekha nahi\b|\bmirchi nahi\b/g, "not spicy"],
+  [/\bji haan\b|\bhaanji\b/g, "yes"],
+  [/\bok place karo\b|\bplace karo\b/g, "place it"],
+  [/\bsaaf karo\b|\bkhali karo\b|\bcart khali karo\b/g, "clear cart"],
+  [/\bsab hatao\b/g, "clear cart"],
+];
+
+const HINGLISH_WORDS = [
+  [/\bmujhe\b/g, "me"],
+  [/\b(chahiye|chaiye|chahie)\b/g, "want"],
+  [/\b(mein|men)\b/g, "in"],
+  [/\b(dikhao|batao|dekho)\b/g, "show"],
+  [/\b(hatao|nikalo|nikal do)\b/g, "remove"],
+  [/\b(haan|ha|han)\b/g, "yes"],
+  [/\b(nahi|nahin)\b/g, "no"],
+  [/\bek\b/g, "one"],
+  [/\bdo\b/g, "two"],
+  [/\bteen\b/g, "three"],
+  [/\bchaar\b/g, "four"],
+  [/\bpaanch\b|\bpanch\b/g, "five"],
+  [/\b(rupaye|rupay|rupiye)\b/g, "rupees"],
+  [/\bbadlo\b|\bbadal do\b/g, "change"],
+];
+
+// Converts Hinglish to the English phrasing the rules expect. Also lowercases.
+function translateHinglish(message) {
+  let text = message.toLowerCase().trim();
+  for (const [re, to] of HINGLISH_PHRASES) text = text.replace(re, to);
+  for (const [re, to] of HINGLISH_WORDS) text = text.replace(re, to);
+  return text.replace(/\s+/g, " ").trim();
+}
+
 // Per-user memory: city, last restaurant, last dish, and the preview waiting for "yes"
 const sessions = new Map();
 
@@ -307,17 +346,17 @@ async function route(ctx, lower) {
   return handleOrder(ctx, lower);
 }
 
-// POST /api/chat  { "message": "veg dosa in Bengaluru under 300" }
+// POST /api/chat  { "message": "mujhe veg dosa chahiye Bengaluru mein 300 ke andar" }
 chatRouter.post("/", async (req, res) => {
-  const message = String(req.body?.message ?? "").trim().slice(0, 300);
-  if (!message) return res.status(400).json({ error: "message is required" });
+  const original = String(req.body?.message ?? "").trim().slice(0, 300);
+  if (!original) return res.status(400).json({ error: "message is required" });
 
   const token = req.headers.authorization.slice(7);
   const me = await api(token, "GET", "/auth/me");
   const ctx = { token, profile: me.data, session: getSession(req.userId), trace: [] };
 
   try {
-    const reply = await route(ctx, message.toLowerCase());
+    const reply = await route(ctx, translateHinglish(original));
     res.json({ reply, trace: ctx.trace });
   } catch (err) {
     console.error(err);
