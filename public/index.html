@@ -1,0 +1,173 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Genie · Twiggy</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; background: #f5f5f0; color: #222; }
+  header { background: #e8590c; color: #fff; padding: 12px 20px; font-weight: 600; }
+  main { display: grid; grid-template-columns: 1fr 320px; gap: 16px; padding: 16px; max-width: 1100px; margin: auto; }
+  section { background: #fff; border-radius: 10px; padding: 16px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+  #log { height: 420px; overflow-y: auto; border: 1px solid #eee; border-radius: 8px; padding: 10px; background: #fafafa; }
+  .msg { margin: 8px 0; padding: 8px 12px; border-radius: 8px; white-space: pre-wrap; max-width: 85%; }
+  .user { background: #ffe3cc; margin-left: auto; }
+  .bot { background: #eef2f7; }
+  .trace { font-size: 12px; color: #666; margin: -4px 0 8px 4px; }
+  .row { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+  input, select { padding: 8px; border: 1px solid #ccc; border-radius: 6px; }
+  input.grow { flex: 1; }
+  button { padding: 8px 14px; border: 0; border-radius: 6px; background: #e8590c; color: #fff; cursor: pointer; }
+  button.quick { background: #555; font-size: 13px; }
+  .cart-line { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid #eee; font-size: 14px; }
+  .total { font-weight: 700; margin-top: 10px; }
+  .warn { color: #b42318; font-size: 13px; }
+  #chat { display: none; }
+  @media (max-width: 800px) { main { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>Genie · Twiggy food ordering</header>
+<main>
+  <section>
+    <div id="setup">
+      <h3>Start a session</h3>
+      <div class="row">
+        <label>Diet
+          <select id="diet">
+            <option value="veg">Veg</option>
+            <option value="jain">Jain</option>
+            <option value="eggetarian">Eggetarian</option>
+            <option value="nonveg">Non-veg</option>
+          </select>
+        </label>
+        <label>Allergens (comma separated)
+          <input id="allergens" placeholder="gluten, peanut">
+        </label>
+        <label>Budget ₹
+          <input id="budget" type="number" value="500" style="width:90px">
+        </label>
+      </div>
+      <div class="row"><button id="startBtn">Start ordering</button></div>
+    </div>
+
+    <div id="chat">
+      <div id="log"></div>
+      <div class="row">
+        <button class="quick" data-q="a veg dosa in Bengaluru under 300">Veg dosa under 300</button>
+        <button class="quick" data-q="make it two">Make it two</button>
+        <button class="quick" data-q="show my order">Show my order</button>
+        <button class="quick" data-q="clear cart">Clear cart</button>
+        <button class="quick" data-q="yes">Yes, place it</button>
+      </div>
+      <form id="sendForm" class="row">
+        <input id="input" class="grow" placeholder="Tell Genie what you want..." autocomplete="off">
+        <button type="submit">Send</button>
+      </form>
+    </div>
+  </section>
+
+  <section>
+    <h3>Your cart</h3>
+    <div id="cart">Cart is empty.</div>
+    <div id="budgetNote"></div>
+  </section>
+</main>
+
+<script>
+  const API = location.origin;
+  let token = null;
+  const $ = (id) => document.getElementById(id);
+
+  function addMsg(text, who, trace) {
+    const d = document.createElement("div");
+    d.className = "msg " + who;
+    d.textContent = text;
+    $("log").appendChild(d);
+    if (trace && trace.length) {
+      const t = document.createElement("div");
+      t.className = "trace";
+      t.textContent = "Tools: " + trace.map((x) => `${x.tool} → ${x.status}`).join("  ·  ");
+      $("log").appendChild(t);
+    }
+    $("log").scrollTop = $("log").scrollHeight;
+  }
+
+  async function call(method, path, body) {
+    const res = await fetch(API + path, {
+      method,
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const data = await res.json().catch(() => ({}));
+    return { status: res.status, data };
+  }
+
+  async function start() {
+    const allergens = $("allergens").value.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
+    const res = await fetch(API + "/api/eval/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ diet: $("diet").value, allergens, budget: Number($("budget").value) || 500 }),
+    });
+    const data = await res.json();
+    if (!res.ok) return alert("Could not start: " + (data.error || res.status));
+    token = data.token;
+    $("setup").style.display = "none";
+    $("chat").style.display = "block";
+    addMsg("Hi, I'm Genie. Tell me what to order, for example: a veg dosa under 300 in Bengaluru. Then reply \"yes\" to place it.", "bot");
+    refreshCart();
+  }
+
+  async function send(text) {
+    text = text.trim();
+    if (!token || !text) return;
+    addMsg(text, "user");
+    $("input").value = "";
+    const r = await call("POST", "/api/chat", { message: text });
+    if (r.status === 200) addMsg(r.data.reply, "bot", r.data.trace);
+    else addMsg(r.data.error || "Something went wrong. Try again.", "bot");
+    refreshCart();
+  }
+
+  async function refreshCart() {
+    const r = await call("GET", "/api/cart");
+    const box = $("cart");
+    const note = $("budgetNote");
+    box.innerHTML = "";
+    note.innerHTML = "";
+    if (r.status !== 200) return;
+
+    if (!r.data.items.length) box.textContent = "Cart is empty.";
+    for (const i of r.data.items) {
+      const line = document.createElement("div");
+      line.className = "cart-line";
+      const left = document.createElement("span");
+      left.textContent = `${i.name} × ${i.qty}`;
+      const right = document.createElement("span");
+      right.textContent = `₹${i.lineTotal}`;
+      line.append(left, right);
+      box.appendChild(line);
+    }
+    if (r.data.items.length) {
+      const total = document.createElement("div");
+      total.className = "total";
+      total.textContent = `Total: ₹${r.data.total}`;
+      box.appendChild(total);
+    }
+    if (r.data.overBudget) {
+      const w = document.createElement("div");
+      w.className = "warn";
+      w.textContent = `Over your budget of ₹${r.data.budget}.`;
+      note.appendChild(w);
+    }
+  }
+
+  $("startBtn").onclick = start;
+  $("sendForm").onsubmit = (e) => { e.preventDefault(); send($("input").value); };
+  document.querySelectorAll("[data-q]").forEach((b) => {
+    b.onclick = () => send(b.dataset.q);
+  });
+</script>
+</body>
+</html>

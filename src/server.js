@@ -1,5 +1,6 @@
 import "dotenv/config";
 import express from "express";
+import path from "node:path";
 import crypto from "node:crypto";
 import bcrypt from "bcryptjs";
 import { pool, createTables } from "./db.js";
@@ -14,6 +15,7 @@ const app = express();
 const PORT = process.env.PORT || 3000;
 
 app.use(express.json());
+app.use("/genie", express.static(path.join(process.cwd(), "public")));
 
 // Root page: lets anyone who opens the link see what this service is
 app.get("/", (req, res) => {
