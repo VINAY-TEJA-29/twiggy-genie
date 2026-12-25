@@ -10,22 +10,26 @@ import { cartRouter, ordersRouter } from "./cart.js";
 import { orderHistoryRouter } from "./orders.js";
 import { chatRouter } from "./agent.js";
 import { mcpRouter } from "./mcp.js";
+import { addressRouter, ensureAddressColumns } from "./eta.js";
 
 const app = express();
 const PORT = process.env.PORT || 3000;
 
 app.use(express.json());
+
 app.use("/genie", express.static(path.join(process.cwd(), "public")));
 
-// Root page: lets anyone who opens the link see what this service is
 app.get("/", (req, res) => {
   res.json({
     service: "twiggy-genie-api",
     description: "AI food-ordering backend for Twiggy. Rules are enforced in code: diet, allergens, budget, closed restaurants, single-use confirmations.",
     endpoints: {
+      genie: "GET /genie (web chat page)",
       health: "GET /health",
       mcp: "POST /mcp (Streamable HTTP, Bearer token)",
       evalToken: "POST /api/eval/token",
+      address: "PATCH /api/address",
+      eta: "GET /api/restaurants/:id/eta",
       restaurants: "GET /api/restaurants",
       menu: "GET /api/restaurants/:id/menu",
       cart: "GET /api/cart",
@@ -40,7 +44,6 @@ app.get("/health", (req, res) => {
 });
 
 // POST /api/eval/token  { "diet": "jain", "allergens": ["gluten"], "budget": 500 }
-// Creates a fresh test user with that profile and returns a bearer token.
 const DIETS = ["veg", "jain", "eggetarian", "nonveg"];
 app.post("/api/eval/token", async (req, res) => {
   const diet = req.body?.diet ?? "veg";
@@ -65,6 +68,7 @@ app.post("/api/eval/token", async (req, res) => {
 });
 
 app.use("/api/auth", authRouter);
+app.use("/api", addressRouter);
 app.use("/api/restaurants", restaurantsRouter);
 app.use("/api/cart", cartRouter);
 app.use("/api/orders", ordersRouter);
@@ -73,6 +77,7 @@ app.use("/api/chat", chatRouter);
 app.use("/mcp", mcpRouter);
 
 await createTables();
+await ensureAddressColumns();
 
 app.listen(PORT, () => {
   console.log(`Twiggy API running at http://localhost:${PORT}`);

@@ -15,14 +15,21 @@ const STOP_WORDS = new Set([
   "mild", "not", "less", "veg", "jain", "egg", "eggetarian", "nonveg", "restaurant",
   "place", "item", "dish", "minutes", "fast", "quick", "preview", "best", "good", "top",
   "just", "need", "hungry", "lunch", "dinner", "breakfast", "snack", "up", "also", "any",
+  "swap", "replace", "change", "instead", "option", "one",
 ]);
 
-// Per-user memory: the city, the last dish added, and the preview waiting for "yes"
+// Per-user memory: city, last restaurant, last dish, and the preview waiting for "yes"
 const sessions = new Map();
 
 function getSession(userId) {
   if (!sessions.has(userId)) {
-    sessions.set(userId, { city: null, lastDishId: null, pending: null, awaitingHighValue: false });
+    sessions.set(userId, {
+      city: null,
+      restaurantId: null,
+      lastDishId: null,
+      pending: null,
+      awaitingHighValue: false,
+    });
   }
   return sessions.get(userId);
 }
@@ -66,6 +73,14 @@ function parseQty(lower) {
   if (!m) return 1;
   const n = NUMBER_WORDS[m[1]] ?? parseInt(m[1], 10);
   return Math.min(Math.max(n, 1), 10);
+}
+
+// Compares two score arrays, element by element. Returns 1, 0 or -1.
+function better(a, b) {
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return a[i] > b[i] ? 1 : -1;
+  }
+  return 0;
 }
 
 // Shows the cart and creates a preview with a confirmation ID
@@ -144,11 +159,72 @@ async function handleOrder(ctx, lower) {
   }
   if (add.status !== 201) return add.data.error ?? "I couldn't add that dish.";
 
+  session.restaurantId = best.restaurant.id;
   session.lastDishId = best.dish.id;
   session.pending = null;
   session.awaitingHighValue = false;
   const preview = await previewText(ctx);
   return `Added ${qty} × ${best.dish.name} from ${best.restaurant.name} (₹${best.dish.price} each).\n\n${preview}`;
+}
+
+// "Swap X for Y": replaces a cart item with a dish from the same restaurant
+async function handleSwap(ctx, lower) {
+  const { token, profile, session, trace } = ctx;
+  const m = lower.match(/^(?:swap|replace|change)\s+(?:the\s+)?(.+?)\s+(?:for|with|to)\s+(.+)$/);
+  if (!m) return null;
+
+  const oldWords = tokensOf(m[1]);
+  if (oldWords.length === 0) return null;
+  const newWords = tokensOf(m[2]);
+  const wantsLessSpicy = /(less spicy|milder|not spicy|mild|less spice)/.test(lower);
+
+  if (!session.restaurantId) return "Add a dish first, then I can swap it.";
+
+  const cart = await api(token, "GET", "/cart", null, trace);
+  const item = (cart.data.items ?? []).find((i) => {
+    const n = i.name.toLowerCase();
+    return oldWords.some((w) => n.includes(w));
+  });
+  if (!item) return `I couldn't find "${m[1]}" in your cart.`;
+
+  const mq = new URLSearchParams({ diet: profile.diet });
+  if (profile.allergens?.length) mq.set("exclude", profile.allergens.join(","));
+  const menuRes = await api(
+    token,
+    "GET",
+    `/restaurants/${encodeURIComponent(session.restaurantId)}/menu?${mq}`,
+    null,
+    trace
+  );
+  const menu = Array.isArray(menuRes.data) ? menuRes.data : [];
+  const original = menu.find((d) => d.id === item.dishId);
+  const originalSpice = original?.spice_level ?? 5;
+
+  let best = null;
+  for (const d of menu) {
+    if (d.id === item.dishId) continue;
+    if (wantsLessSpicy && !(d.spice_level < originalSpice)) continue;
+    const name = d.name.toLowerCase();
+    const score = newWords.filter((w) => name.includes(w)).length;
+    if (newWords.length > 0 && score === 0) continue;
+    const key = [score, wantsLessSpicy ? -d.spice_level : 0, Number(d.rating) || 0];
+    if (!best || better(key, best.key) > 0) best = { key, dish: d };
+  }
+
+  if (!best) {
+    return `I couldn't find a replacement for "${m[1]}" that matches "${m[2]}" at this restaurant.`;
+  }
+
+  // Add the new dish first. Only remove the old one if the add succeeded.
+  const add = await api(token, "POST", "/cart/items", { dishId: best.dish.id, qty: item.qty }, trace);
+  if (add.status !== 201) return add.data.error ?? "I couldn't add the replacement.";
+  await api(token, "DELETE", `/cart/items/${encodeURIComponent(item.dishId)}`, null, trace);
+
+  session.lastDishId = best.dish.id;
+  session.pending = null;
+  session.awaitingHighValue = false;
+  const preview = await previewText(ctx);
+  return `Swapped ${item.name} for ${best.dish.name} (spice ${best.dish.spice_level}, ₹${best.dish.price}).\n\n${preview}`;
 }
 
 // "yes" places the order, but only if a preview from this session exists
@@ -225,6 +301,9 @@ async function route(ctx, lower) {
     if (!Number.isInteger(n) || n < 1 || n > 10) return "How many do you want? Say a number from 1 to 10.";
     return handleQuantity(ctx, n);
   }
+  const swapped = await handleSwap(ctx, lower);
+  if (swapped !== null) return swapped;
+
   return handleOrder(ctx, lower);
 }
 
